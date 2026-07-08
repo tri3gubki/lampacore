@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+
+.git/
+.vscode/
+/build/
+/data/
+/downloads/

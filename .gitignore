@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+
+.vscode/
+.idea/
+bin/
+web/static/*
+!web/static/README.md
+!web/static/index.html
+__debug_bin*
+*.db
+*.syso
+
+# PalinkaCore local
+/data/
+/downloads/
+/build/
+*.backup
+
+# Local binary builds (go build -o palinkacore ./cmd/palinkacore)
+/palinkacore
+
+# Coverage profiles
+*.out
+
+# Claude Code worktrees/session
+.claude/
