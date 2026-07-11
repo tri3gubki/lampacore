@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 TorrPlay
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+
+# yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/HEAD/configuration-schema.json
+package: api
+generate:
+  chi-server: true
+  models: true
+  embedded-spec: true
+output: api.gen.go
+output-options:
+  name-normalizer: ToCamelCaseWithInitialisms
+  # compat-операции (эмуляция qBittorrent, SSE, wildcard-стриминг) документируются
+  # в спеке, но обслуживаются прямыми chi-роутами — сервер для них не генерим.
+  exclude-tags:
+    - compat
+compatibility:
+  apply-chi-middleware-first-to-last: true

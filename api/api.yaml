@@ -1,0 +1,2914 @@
+# SPDX-FileCopyrightText: 2026 TorrPlay
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+
+openapi: "3.0.0"
+info:
+  version: 1.0.0
+  title: PalinkaCore API
+  description: A torrent streaming application with memory-managed piece storage.
+  termsOfService: https://example.com/terms/
+  contact:
+    name: tri3gubki
+    email: support@example.com
+    url: https://github.com/tri3gubki/palinkacore
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+security:
+  - basicAuth: []
+  - bearerAuth: []
+tags:
+  - name: auth
+    description: API authentication endpoints.
+  - name: qBittorrent
+    description: Compatibility endpoints for qBittorrent API.
+  - name: statistics
+    description: Memory and torrent statistics endpoints.
+  - name: v1
+    description: Core API endpoints for torrent management.
+  - name: TorrServer
+    description: Compatibility endpoints for TorrServer API.
+  - name: System
+    description: System information.
+  - name: compat
+    description: >-
+      Документировано, но обслуживается ВНЕ валидируемой OpenAPI-группы:
+      эмуляция протокола qBittorrent (form-encoded), поточные ответы
+      (SSE, Range, HLS) и wildcard-пути. Валидацию входа делают сами
+      хендлеры; кодогенерация для этих операций выключена (exclude-tags).
+
+paths:
+  /oauth/token:
+    post:
+      tags:
+        - auth
+      summary: Obtain a JWT token.
+      description: Obtain a JWT token using the Resource Owner Password Credentials Grant.
+      operationId: getToken
+      security: []
+      requestBody:
+        description: User credentials for obtaining a token.
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: Token obtained successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /api/v1/playlist:
+    get:
+      tags:
+        - v1
+      summary: Generate a playlist for streaming.
+      description: Returns an m3u playlist for streaming torrent content.
+      operationId: getPlaylist
+      parameters:
+        - $ref: "#/components/parameters/MediaName"
+      responses:
+        "200":
+          description: m3u playlist generated successfully.
+          content:
+            application/x-mpegURL:
+              schema:
+                type: string
+                example: |
+                  #EXTM3U
+                  #EXTINF:-1,Sintel
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/stats/memory:
+    get:
+      tags:
+        - statistics
+      summary: Get global memory statistics.
+      description: Returns current memory usage and limits across all torrents in the storage system.
+      operationId: getMemoryStats
+      responses:
+        "200":
+          description: Memory statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/stats/torrents/{hash}:
+    get:
+      tags:
+        - statistics
+      summary: Get torrent statistics.
+      description: Retrieves detailed statistics about a specific torrent, including memory usage, pieces, and network activity.
+      operationId: getTorrentStats
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+      responses:
+        "200":
+          description: Torrent statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TorrentStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /api/v1/settings:
+    get:
+      tags:
+        - v1
+      summary: Get application settings.
+      description: Retrieve current application configuration and settings.
+      operationId: getSettings
+      responses:
+        "200":
+          description: Settings retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+    patch:
+      tags:
+        - v1
+      summary: Update application settings.
+      description: Update application configuration. Some settings may require a restart to take effect.
+      operationId: updateSettings
+      requestBody:
+        description: New settings values.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Settings"
+      responses:
+        "204":
+          description: Settings updated successfully.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/search:
+    get:
+      tags:
+        - v1
+      summary: Search torrents across configured indexers.
+      description: |
+        Searches all enabled search sources (configured in settings) and returns a
+        normalized, de-duplicated, ranked list of releases. Per-source diagnostics are
+        included so the caller can tell which indexer produced what (or failed).
+      operationId: search
+      parameters:
+        - name: query
+          in: query
+          description: Free-text search query.
+          required: true
+          schema:
+            type: string
+            example: "Sintel 2160p"
+        - name: type
+          in: query
+          description: Search type hint passed to indexers.
+          required: false
+          schema:
+            type: string
+            enum:
+              - search
+              - tvsearch
+              - moviesearch
+            default: search
+        - name: categories
+          in: query
+          description: Comma-separated indexer category IDs (Newznab/Torznab numbering).
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+            example: ["2000", "5000"]
+      responses:
+        "200":
+          description: Search completed (individual sources may still have failed; see `sources`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/torrents:
+    get:
+      tags:
+        - v1
+      summary: List all torrents.
+      description: Returns a paginated list of all torrents currently managed by the system. Supports filtering by torrent IDs.
+      operationId: listTorrents
+      parameters:
+        - $ref: "#/components/parameters/TorrentCategories"
+        - $ref: "#/components/parameters/TorrentHashes"
+        - $ref: "#/components/parameters/TorrentNames"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: A paginated list of torrents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListTorrents"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+    post:
+      tags:
+        - v1
+      summary: Add a new torrent.
+      description: Add a torrent to the database. Supports magnet links, info hashes and torrent files.
+      operationId: addTorrent
+      requestBody:
+        description: |
+          Torrent data to add. Choose one of:
+          - JSON with magnet link or info hash
+          - Multipart form with torrent file and optional metadata
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TorrentAdd"
+            examples:
+              magnet:
+                summary: Add via magnet link
+                value:
+                  magnet: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel"
+                  poster: "https://example.com/poster.jpg"
+                  storage: "memory"
+                  title: "Sintel"
+              magnet_with_data_uri:
+                summary: Add via magnet with data URI poster
+                value:
+                  magnet: "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny"
+                  poster: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+                  title: "Big Buck Bunny"
+              hash:
+                summary: Add via info hash only
+                value:
+                  hash: "08ada5a7a6183aae1e09d831df6748d566095a10"
+                  storage: "memory"
+                  title: "Sintel"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/TorrentAddFile"
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+            description: Raw torrent file content (filename should be in Content-Disposition header).
+      responses:
+        "201":
+          description: Torrent added successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Torrent"
+          headers:
+            Location:
+              description: URL of the newly created torrent.
+              schema:
+                type: string
+                format: uri
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /api/v1/torrents/backup:
+    get:
+      tags:
+        - v1
+      summary: Backup torrents and posters.
+      description: Backup all torrents and posters to a single file.
+      operationId: backupTorrents
+      responses:
+        "200":
+          description: Backup file.
+          content:
+            application/octet-stream:
+              schema:
+                $ref: "#/components/schemas/Backup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/torrents/restore:
+    post:
+      tags:
+        - v1
+      summary: Restore torrents and posters.
+      description: Restore torrents and posters from a backup file.
+      operationId: restoreTorrents
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "204":
+          description: Restored successfully.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/torrents/{hash}:
+    get:
+      tags:
+        - v1
+      summary: Get torrent metadata.
+      description: Retrieve detailed information about a specific torrent by its info hash.
+      operationId: getTorrent
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+      responses:
+        "200":
+          description: Torrent retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Torrent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+    patch:
+      tags:
+        - v1
+      summary: Update torrent metadata.
+      description: Update metadata for an existing torrent. Only modifiable fields can be updated.
+      operationId: updateTorrent
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+      requestBody:
+        description: Torrent metadata to update.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TorrentUpdate"
+      responses:
+        "204":
+          description: Torrent updated successfully (no body).
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+    delete:
+      tags:
+        - v1
+      summary: Delete a torrent.
+      description: Remove a torrent from the system. This will also free any memory used by the torrent's pieces.
+      operationId: deleteTorrent
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+      responses:
+        "204":
+          description: Torrent deleted successfully.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/stream/{hash}:
+    get:
+      tags:
+        - v1
+      summary: Stream a torrent file.
+      description: Stream a torrent file by its info hash and file path or index. Requires HTTP Range requests for partial content.
+      operationId: getStream
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+        - $ref: "#/components/parameters/Path"
+        - $ref: "#/components/parameters/Index"
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "206":
+          $ref: "#/components/responses/Stream"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "416":
+          description: Range Not Satisfiable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+    head:
+      tags:
+        - v1
+      summary: Serve a HEAD request for a streamable torrent file.
+      description: Serve a HEAD request for a streamable torrent file by its info hash and file path or index.
+      operationId: headStream
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+        - $ref: "#/components/parameters/Path"
+        - $ref: "#/components/parameters/Index"
+      responses:
+        "200":
+          description: Video resource exists, metadata sent in headers.
+          headers:
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: integer
+            Content-Type:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /api/system/info:
+    get:
+      tags:
+        - System
+      summary: Get application information.
+      description: Returns detailed information about the application.
+      operationId: getSystemInfo
+      responses:
+        "200":
+          description: Successful response with system information.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemInfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          description: Too Many Requests - Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/system/logs:
+    get:
+      tags:
+        - System
+      summary: Get recent application logs.
+      description: Returns a list of the most recent log entries.
+      operationId: getLogs
+      responses:
+        "200":
+          description: A list of log entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LogEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  # qBittorrent Compatibility Endpoints
+  /api/v2/torrents/add:
+    post:
+      tags:
+        - qBittorrent
+      summary: Add a new torrent (qBittorrent compatible).
+      description: Compatibility endpoint for adding a new torrent.
+      operationId: qBittorrentAddTorrent
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              # qBittorrent clients (and Palinka) send many extra fields
+              # (firstLastPiecePrio, sequentialDownload, savepath, paused, ...).
+              # Tolerate them so the compat endpoint doesn't 400 on unknown parts.
+              additionalProperties: true
+              properties:
+                category:
+                  type: string
+                  description: Category for the torrent.
+                torrents:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                urls:
+                  type: string
+                  description: A list of magnet links to add.
+      responses:
+        "200":
+          description: Torrent added successfully.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "Ok."
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  # TorrServer Compatibility Endpoints
+  /cache:
+    post:
+      tags:
+        - TorrServer
+      summary: Get cache statistics (TorrServer compatible).
+      description: Compatibility endpoint for TorrServer cache statistics. Returns cache status for a specific torrent.
+      operationId: tSCache
+      requestBody:
+        description: Cache statistics request.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TSCacheRequest"
+      responses:
+        "200":
+          description: Cache statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TSCacheResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /echo:
+    get:
+      tags:
+        - TorrServer
+      summary: Server status check (TorrServer compatible).
+      description: Compatibility endpoint for TorrServer status checking. Returns "OK" if server is running. No auth — docker-healthcheck (wget /echo) must keep working when authentication is enabled.
+      operationId: tSEcho
+      security: []
+      responses:
+        "200":
+          description: Server is running.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "OK"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /stream:
+    get:
+      tags:
+        - TorrServer
+      summary: Stream or preload torrent (TorrServer compatible).
+      description: Compatibility endpoint for streaming or preloading torrent content with various options.
+      operationId: tSStream
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TSLink"
+        - $ref: "#/components/parameters/TSIndexQuery"
+        - $ref: "#/components/parameters/TSPlay"
+        - $ref: "#/components/parameters/TSPreload"
+        - $ref: "#/components/parameters/TSStat"
+      responses:
+        "200":
+          description: Stream or statistics returned successfully.
+          content:
+            video/*:
+              schema:
+                type: string
+                format: binary
+            audio/*:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TSTorrentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  # ─── Palinka v1: серверные фичи поверх TorrPlay (генерируются и валидируются) ───
+
+  /api/v1/home:
+    get:
+      tags:
+        - v1
+      summary: Лента Главной (серверная TMDB-агрегация).
+      description: |
+        Собранная на сервере лента полок Главной: кэш в памяти + BBolt
+        (stale-while-revalidate), фоновый прогрев дефолтного языка.
+      operationId: getHomeFeed
+      parameters:
+        - name: lang
+          in: query
+          description: Язык ленты (нормализуется; по умолчанию — язык сервера).
+          required: false
+          schema:
+            type: string
+            example: ru
+      responses:
+        "200":
+          description: Лента построена (возможно из кэша).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+        "503":
+          description: TMDB не сконфигурирован.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/card:
+    get:
+      tags:
+        - v1
+      summary: Серверная сборка карточки тайтла.
+      description: |
+        `{movie, persons, videos, collection}` — контракт фронтового `full()`:
+        details + external_ids/ratings/keywords + EN-фолбэк обзора. Кэш 12 ч
+        per (type:id:lang).
+      operationId: getCard
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: TMDB id тайтла.
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [movie, tv]
+        - name: lang
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Карточка собрана.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "502":
+          description: Ошибка TMDB.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/ratings:
+    get:
+      tags:
+        - v1
+      summary: Рейтинги IMDb/RT/Metacritic по imdb_id (через OMDb).
+      description: Нет ключа OMDb или тайтл не найден → пустой объект `{}`.
+      operationId: getRatings
+      parameters:
+        - name: imdb
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tt0816692
+      responses:
+        "200":
+          description: Рейтинги (или пустой объект).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v1/verify:
+    get:
+      tags:
+        - v1
+      summary: Проверка внешней учётки/ключа (кнопки «Проверить» в настройках).
+      operationId: verifyExternal
+      parameters:
+        - name: what
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [kinozal, omdb, trakt]
+      responses:
+        "200":
+          description: Результат проверки, человекочитаемое сообщение для Noty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/fs/list:
+    get:
+      tags:
+        - v1
+      summary: Листинг папок для выбора хранилища из UI.
+      description: |
+        Пустой `path` → экран смонтированных корней (/downloads, /mnt, /media).
+        Путь за пределами корней → 403 (traversal-защита).
+      operationId: fsList
+      parameters:
+        - name: path
+          in: query
+          required: false
+          schema:
+            type: string
+            example: /mnt
+      responses:
+        "200":
+          description: Содержимое папки или список корней.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FSListResponse"
+        "403":
+          description: Путь вне разрешённых корней.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/library/lookup:
+    get:
+      tags:
+        - v1
+      summary: Что из тайтла уже есть на диске (local-first просмотр).
+      description: |
+        `type=tv` без `season` → батч: список скачанных сезонов. С `season` —
+        файлы сезона. `on_disk`/`complete`/`ext_audio` говорят клиенту, играть
+        напрямую /files, потоком /stream или через /hls (внешняя дорожка).
+      operationId: libraryLookup
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: TMDB id.
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [movie, tv]
+        - name: season
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Снимок наличия на диске.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryLookupResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/state:
+    get:
+      tags:
+        - v1
+      summary: Кросс-девайс состояние клиента — bulk-гидрация.
+      description: Opaque key→JSON стор (таймлайны, закладки). Сервер значения не трактует.
+      operationId: getStateBulk
+      responses:
+        "200":
+          description: Все записи.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v1/state/{key}:
+    get:
+      tags:
+        - v1
+      summary: Одна запись состояния.
+      operationId: getStateEntry
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Значение записи (любой JSON).
+          content:
+            application/json:
+              schema: {}
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - v1
+      summary: Записать значение (любой валидный JSON, ≤4 МиБ).
+      operationId: putStateEntry
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+      responses:
+        "204":
+          description: Сохранено.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/history:
+    get:
+      tags:
+        - v1
+      summary: История просмотра — bulk-гидрация.
+      description: Opaque id→JSON стор виджета «последнее смотренное» per-title.
+      operationId: getHistoryBulk
+      responses:
+        "200":
+          description: Все записи.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v1/history/{id}:
+    get:
+      tags:
+        - v1
+      summary: Одна запись истории.
+      operationId: getHistoryEntry
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Значение записи (любой JSON).
+          content:
+            application/json:
+              schema: {}
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - v1
+      summary: Записать значение (любой валидный JSON, ≤64 КиБ).
+      operationId: putHistoryEntry
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+      responses:
+        "204":
+          description: Сохранено.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/downloads/meta:
+    get:
+      tags:
+        - v1
+      summary: Метаданные загрузок (обложки/названия) — bulk.
+      description: >-
+        Opaque infohash→JSON стор: артворк TMDB для страницы «Загрузки», общий
+        для всех устройств. Каскадно чистится при удалении торрента.
+      operationId: getDownloadsMeta
+      responses:
+        "200":
+          description: Все записи.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v1/downloads/meta/{hash}:
+    put:
+      tags:
+        - v1
+      summary: Записать метаданные загрузки (≤16 КиБ).
+      operationId: putDownloadsMeta
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Infohash (hex, нормализуется в lower-case).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+      responses:
+        "204":
+          description: Сохранено.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+    delete:
+      tags:
+        - v1
+      summary: Удалить метаданные загрузки.
+      operationId: deleteDownloadsMeta
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Удалено (или не существовало).
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  # ─── Compat: документировано, обслуживается вне валидируемой группы ───
+
+  /api/v1/tmdb:
+    get:
+      tags:
+        - compat
+      summary: Кэширующий TMDB-прокси с SSRF-гардом.
+      description: |
+        `path` — путь TMDB API без ведущего слэша (допустимые корни: tv, movie,
+        person, search, discover, find, collection, genre, configuration,
+        trending, keyword, network, company, credit). ОСТАЛЬНЫЕ query-параметры
+        пробрасываются в TMDB как есть (api_key подставляет сервер) — поэтому
+        маршрут вне валидатора.
+      operationId: tmdbProxy
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+            example: movie/157336
+      responses:
+        "200":
+          description: Сырой ответ TMDB (кэшируется).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpaqueObject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "502":
+          description: TMDB недоступен.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /events:
+    get:
+      tags:
+        - compat
+      summary: SSE-поток прогресса загрузок и активных стримов (1 снапшот/с).
+      operationId: subscribeEvents
+      responses:
+        "200":
+          description: text/event-stream; каждое событие — JSON-снапшот `{downloads, streams}`.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /files/{filepath}:
+    get:
+      tags:
+        - compat
+      summary: Готовые файлы хранилища — листинг (JSON) или стрим с Range.
+      description: |
+        Реальный маршрут — wildcard `/files/*`: путь может содержать слэши.
+        Папка → JSON-листинг, файл → отдача с поддержкой Range. Traversal-
+        и symlink-защита, dotfiles скрыты.
+      operationId: filesServe
+      parameters:
+        - name: filepath
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Путь внутри file_storage_path (может содержать слэши).
+      responses:
+        "200":
+          description: Листинг (application/json) или содержимое файла.
+        "206":
+          description: Частичное содержимое (Range).
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+        - compat
+      summary: Удалить файл или папку внутри хранилища.
+      operationId: filesDelete
+      parameters:
+        - name: filepath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Удалено.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /hls/{hash}/{index}/{file}:
+    get:
+      tags:
+        - compat
+      summary: HLS-склейка видео с внешними русскими аудиодорожками.
+      description: |
+        Реальный маршрут — `/hls/{hash}/{index}/*`. `playlist.m3u8` → event-
+        плейлист fMP4; сегменты муксятся на лету (`ffmpeg -c copy`), работает
+        и в догоняющем режиме (читает торрент-поток).
+      operationId: hlsServe
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: index
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: Индекс видеофайла в торренте.
+        - name: file
+          in: path
+          required: true
+          schema:
+            type: string
+          description: playlist.m3u8 или имя сегмента.
+      responses:
+        "200":
+          description: Плейлист или fMP4-сегмент.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v2/app/version:
+    get:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Версия «qBittorrent» (эмуляция для клиентов).
+      operationId: qbitAppVersion
+      responses:
+        "200":
+          description: Строка версии.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /api/v2/torrents/info:
+    get:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Список торрентов в формате qBittorrent.
+      description: Поле `content_path` — виртуальный `/downloads/<name>`; отдаёт постеры/мету Palinka.
+      operationId: qbitTorrentsInfo
+      parameters:
+        - name: hashes
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Фильтр — infohash'и через `|`.
+      responses:
+        "200":
+          description: Массив торрентов (схема qBittorrent).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v2/torrents/files:
+    get:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Файлы торрента (формат qBittorrent).
+      operationId: qbitTorrentsFiles
+      parameters:
+        - name: hash
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Массив файлов с `priority`/`progress`.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OpaqueObject"
+
+  /api/v2/torrents/start:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Снять с паузы (алиас — /resume).
+      operationId: qbitTorrentsStart
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/QbitHashesForm"
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/stop:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Поставить на паузу (алиас — /pause).
+      operationId: qbitTorrentsStop
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/QbitHashesForm"
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/resume:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Алиас /start (совместимость со старыми клиентами).
+      operationId: qbitTorrentsResume
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/QbitHashesForm"
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/pause:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Алиас /stop (совместимость со старыми клиентами).
+      operationId: qbitTorrentsPause
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/QbitHashesForm"
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/filePrio:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Приоритет файла (0 = пауза файла, ≥1 = качать).
+      operationId: qbitTorrentsFilePrio
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                hash:
+                  type: string
+                id:
+                  type: integer
+                priority:
+                  type: integer
+              required: [hash, id, priority]
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/delete:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Удалить торрент(ы); deleteFiles=true — вместе с данными.
+      operationId: qbitTorrentsDelete
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                hashes:
+                  type: string
+                deleteFiles:
+                  type: boolean
+              required: [hashes]
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/deleteFile:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Удалить один файл из загрузки (расширение Palinka).
+      operationId: qbitTorrentsDeleteFile
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                hash:
+                  type: string
+                id:
+                  type: integer
+              required: [hash, id]
+      responses:
+        "200":
+          description: Ок.
+
+  /api/v2/torrents/active:
+    post:
+      tags:
+        - qBittorrent
+        - compat
+      summary: Отметить просмотр (бамп ViewedAt — окно жизни кэша 48 ч).
+      operationId: qbitTorrentsActive
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/QbitHashesForm"
+      responses:
+        "200":
+          description: Ок.
+
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+  parameters:
+    Hash:
+      name: hash
+      in: path
+      description: Torrent info hash.
+      required: true
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{40}$"
+        example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+        x-go-type: metainfo.Hash
+        x-go-type-import:
+          path: github.com/anacrolix/torrent/metainfo
+    MediaName:
+      name: name
+      in: query
+      description: Media playlist by torrent name.
+      required: false
+      schema:
+        type: string
+        example: "Sintel"
+    TorrentCategories:
+      name: categories
+      in: query
+      description: Comma-separated list of torrent categories to filter results.
+      required: false
+      style: form
+      explode: false
+      schema:
+        type: array
+        items:
+          type: string
+        example: ["Movies"]
+    TorrentHashes:
+      name: hashes
+      in: query
+      description: Comma-separated list of torrent info hashes to filter results.
+      required: false
+      style: form
+      explode: false
+      schema:
+        type: array
+        items:
+          type: string
+          pattern: "^[0-9a-fA-F]{40}$"
+          x-go-type: metainfo.Hash
+          x-go-type-import:
+            path: github.com/anacrolix/torrent/metainfo
+        example: ["08ada5a7a6183aae1e09d831df6748d566095a10"]
+    TorrentNames:
+      name: names
+      in: query
+      description: Comma-separated list of torrent names to filter results. The filter performs case-insensitive matching against torrent names.
+      required: false
+      style: form
+      explode: false
+      schema:
+        type: array
+        items:
+          type: string
+        example: ["Sintel"]
+    Limit:
+      name: limit
+      in: query
+      description: Maximum number of torrents to return.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        example: 50
+    Offset:
+      name: offset
+      in: query
+      description: Number of torrents to skip for pagination.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Path:
+      name: path
+      in: query
+      description: Path to a torrent file. One of `path` or `index` must be provided.
+      required: false
+      schema:
+        type: string
+        example: "Sintel/Sintel.mp4"
+    Index:
+      name: index
+      in: query
+      description: Index of the file within the torrent. One of `path` or `index` must be provided.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        example: 0
+    Range:
+      name: Range
+      in: header
+      description: Bytes range for partial content requests.
+      required: false
+      schema:
+        type: string
+        example: "bytes=0-1023"
+    TSIndex:
+      name: index
+      in: path
+      description: File index within the torrent.
+      required: true
+      schema:
+        type: integer
+        default: 1
+    TSLink:
+      name: link
+      in: query
+      description: Magnet link or info hash of the torrent.
+      required: true
+      schema:
+        type: string
+        example: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel"
+    TSIndexQuery:
+      name: index
+      in: query
+      description: File index within the torrent.
+      required: false
+      schema:
+        type: integer
+        default: 1
+    TSPlay:
+      name: play
+      in: query
+      description: Start playback immediately.
+      required: false
+      schema:
+        type: boolean
+    TSPreload:
+      name: preload
+      in: query
+      description: Preload content without playing.
+      required: false
+      schema:
+        type: boolean
+    TSStat:
+      name: stat
+      in: query
+      description: Return statistics instead of streaming.
+      required: false
+      schema:
+        type: boolean
+
+  responses:
+    Stream:
+      description: Partial content streamed successfully.
+      headers:
+        Accept-Ranges:
+          schema:
+            type: string
+            example: "bytes"
+        Content-Length:
+          schema:
+            type: integer
+            example: 1024
+        Content-Range:
+          schema:
+            type: string
+            example: "bytes 0-1023/1048576"
+        Content-Type:
+          schema:
+            type: string
+            example: "video/mp4"
+      content:
+        application/octet-stream:
+          schema:
+            type: string
+            format: binary
+
+    BadRequest:
+      description: The request was invalid or cannot be served.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Invalid info hash format."
+            code: 400
+            details: "Info hash must be 40 hex characters."
+
+    Unauthorized:
+      description: Authentication failed or is missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Unauthorized."
+            code: 401
+            details: "Authentication token is missing or invalid."
+
+    NotFound:
+      description: The requested resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Torrent not found."
+            code: 404
+            details: "No torrent found with hash: da39a3ee5e6b4b0d3255bfef95601890afd80709."
+
+    Conflict:
+      description: The resource already exists.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Torrent already exists."
+            code: 409
+            details: "A torrent with this info hash is already present."
+
+    InternalServerError:
+      description: An internal server error occurred.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Internal server error."
+            code: 500
+            details: "Failed to allocate memory for piece storage."
+
+    NotImplemented:
+      description: The requested feature is not implemented.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Not Implemented."
+            code: 501
+            details: "This feature is not available on the server."
+
+    GatewayTimeout:
+      description: The server did not receive a timely response from an upstream server.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Gateway timeout."
+            code: 504
+            details: "Timeout waiting for torrent metadata."
+
+  schemas:
+    Auth:
+      type: object
+      description: Authentication settings.
+      properties:
+        enabled:
+          type: boolean
+          description: Enable or disable authentication.
+          example: false
+        type:
+          type: string
+          description: Authentication type.
+          enum:
+            - "basic"
+            - "bearer"
+          example: "basic"
+        username:
+          type: string
+          description: Username for authentication.
+          minimum: 4
+          maximum: 64
+          example: "admin"
+        password:
+          type: string
+          description: Password for authentication.
+          minimum: 4
+          maximum: 128
+          example: "password"
+    Backup:
+      type: object
+      required:
+        - torrents
+        - posters
+      properties:
+        torrents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Torrent"
+        posters:
+          type: object
+          additionalProperties:
+            type: string
+            format: binary
+    Error:
+      type: object
+      required:
+        - message
+        - code
+      properties:
+        message:
+          type: string
+          description: Human-readable error message.
+          example: "Torrent not found"
+        code:
+          type: integer
+          description: HTTP status code.
+          minimum: 400
+          maximum: 599
+          example: 404
+
+    LogEntry:
+      type: object
+      required:
+        - time
+        - level
+        - message
+      properties:
+        time:
+          type: string
+          format: date-time
+          description: The timestamp of the log entry.
+        level:
+          type: string
+          description: The log level (e.g., INFO, WARN, ERROR).
+        message:
+          type: string
+          description: The log message.
+        data:
+          type: object
+          description: Additional structured data associated with the log entry.
+          additionalProperties: true
+
+    PieceInfo:
+      type: object
+      description: Information about a torrent piece that we are actively managing.
+      required:
+        - complete
+        - in_memory
+        - index
+        - size
+      properties:
+        complete:
+          type: boolean
+          description: Whether the piece is marked as complete.
+          example: true
+        in_memory:
+          type: boolean
+          description: Whether the piece data is currently loaded in memory.
+          example: true
+        index:
+          type: integer
+          format: int
+          description: Zero-based piece index within the torrent.
+          minimum: 0
+          example: 0
+        size:
+          type: integer
+          format: int64
+          description: Piece size in bytes.
+          minimum: 0
+          example: 1048576
+
+    MemoryStats:
+      type: object
+      description: Global memory usage statistics.
+      required:
+        - active_torrents
+        - max_memory
+        - total_pieces
+        - used_memory
+      properties:
+        active_torrents:
+          type: integer
+          format: int
+          description: Number of active torrents using memory.
+          minimum: 0
+          example: 5
+        max_memory:
+          type: integer
+          format: int64
+          description: Maximum memory allowed in bytes.
+          minimum: 0
+          example: 1073741824
+        total_pieces:
+          type: integer
+          format: int
+          description: Total number of pieces in memory.
+          minimum: 0
+          example: 250
+        used_memory:
+          type: integer
+          format: int64
+          description: Current memory used in bytes.
+          minimum: 0
+          example: 536870912
+
+    TokenRequest:
+      type: object
+      required:
+        - grant_type
+        - username
+        - password
+      properties:
+        grant_type:
+          type: string
+          description: The grant type. Must be 'password'.
+          enum:
+            - password
+        username:
+          type: string
+          description: The user's username.
+          example: "admin"
+        password:
+          type: string
+          description: The user's password.
+          format: password
+          example: "password"
+
+    TokenResponse:
+      type: object
+      required:
+        - access_token
+        - token_type
+      properties:
+        access_token:
+          type: string
+          description: The JWT access token.
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImFkbWluIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        token_type:
+          type: string
+          description: The type of token. Always 'Bearer'.
+          example: "Bearer"
+        expires_in:
+          type: integer
+          description: The lifetime in seconds of the access token.
+          example: 3600
+
+    TorrentStats:
+      type: object
+      description: Statistics about torrent activity and performance.
+      required:
+        - active_peers
+        - bytes_hashed
+        - bytes_read
+        - bytes_read_data
+        - bytes_read_useful_data
+        - bytes_read_useful_intended_data
+        - bytes_written
+        - bytes_written_data
+        - chunks_read
+        - chunks_read_useful
+        - chunks_read_wasted
+        - chunks_written
+        - connected_seeders
+        - half_open_peers
+        - metadata_chunks_read
+        - pending_peers
+        - pieces_complete
+        - pieces_dirtied_bad
+        - pieces_dirtied_good
+        - total_peers
+        - completed_size
+        - in_memory
+        - in_memory_size
+        - memory_stats
+        - memory_usage_percentage
+        - pieces
+        - total_pieces
+        - total_size
+      properties:
+        active_peers:
+          type: integer
+          description: Number of currently active peers.
+        bytes_hashed:
+          type: integer
+          format: int64
+          description: Total bytes hashed during verification.
+        bytes_read:
+          type: integer
+          format: int64
+          description: Total bytes read from disk.
+        bytes_read_data:
+          type: integer
+          format: int64
+          description: Bytes read that contain actual torrent data.
+        bytes_read_useful_data:
+          type: integer
+          format: int64
+          description: Useful data bytes read from peers.
+        bytes_read_useful_intended_data:
+          type: integer
+          format: int64
+          description: Useful intended data bytes read from peers.
+        bytes_written:
+          type: integer
+          format: int64
+          description: Total bytes written to disk.
+        bytes_written_data:
+          type: integer
+          format: int64
+          description: Torrent data bytes written to disk.
+        chunks_read:
+          type: integer
+          format: int64
+          description: Total chunks read from disk.
+        chunks_read_useful:
+          type: integer
+          format: int64
+          description: Useful chunks read from peers.
+        chunks_read_wasted:
+          type: integer
+          format: int64
+          description: Wasted chunks read (duplicate or unneeded data).
+        chunks_written:
+          type: integer
+          format: int64
+          description: Total chunks written to disk.
+        connected_seeders:
+          type: integer
+          description: Number of connected seeders.
+        half_open_peers:
+          type: integer
+          description: Number of peers in half-open state (connecting).
+        metadata_chunks_read:
+          type: integer
+          format: int64
+          description: Metadata chunks read.
+        pending_peers:
+          type: integer
+          description: Number of pending peer connections.
+        pieces_complete:
+          type: integer
+          description: Number of completed pieces.
+        pieces_dirtied_bad:
+          type: integer
+          format: int64
+          description: Pieces marked as bad after verification.
+        pieces_dirtied_good:
+          type: integer
+          format: int64
+          description: Pieces marked as good after verification.
+        total_peers:
+          type: integer
+          description: Total number of known peers.
+        completed_size:
+          type: integer
+          format: int64
+          description: Total size of completed pieces in bytes.
+          minimum: 0
+          example: 52428800
+        in_memory:
+          type: integer
+          format: int
+          description: Number of pieces currently loaded in memory.
+          minimum: 0
+          example: 25
+        in_memory_size:
+          type: integer
+          format: int64
+          description: Total size of pieces currently in memory in bytes.
+          minimum: 0
+          example: 26214400
+        memory_stats:
+          $ref: "#/components/schemas/MemoryStats"
+        memory_usage_percentage:
+          type: number
+          format: double
+          description: Percentage of maximum memory used by this torrent (0-100).
+          minimum: 0
+          maximum: 100
+          example: 2.44
+        pieces:
+          type: array
+          description: Array of all managed pieces with their current status.
+          items:
+            $ref: "#/components/schemas/PieceInfo"
+        total_pieces:
+          type: integer
+          format: int
+          description: Total number of pieces in the torrent, from metadata.
+          minimum: 0
+          example: 100
+        total_size:
+          type: integer
+          format: int64
+          description: Total size of all managed pieces in bytes.
+          minimum: 0
+          example: 104857600
+
+    TorrentStorage:
+      type: string
+      description: Use memory or file storage.
+      enum:
+        - "memory"
+        - "file"
+      example: "memory"
+
+    ListTorrents:
+      type: object
+      description: List of torrents retrieved successfully.
+      required:
+        - torrents
+        - limit
+        - offset
+        - total
+      properties:
+        torrents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Torrent"
+        limit:
+          type: integer
+          description: Number of torrents returned in this response.
+          example: 50
+        offset:
+          type: integer
+          description: Pagination offset used.
+          example: 0
+        total:
+          type: integer
+          description: Total number of torrents available.
+          example: 150
+
+    Settings:
+      type: object
+      description: Application configuration settings.
+      properties:
+        auth:
+          $ref: "#/components/schemas/Auth"
+        disable_ipv6:
+          type: boolean
+          description: Disable IPv6 for torrent client.
+          example: false
+        enable_downloader:
+          type: boolean
+          description: Enable background downloading for torrents with file storage.
+          example: false
+        file_storage_path:
+          type: string
+          description: Path to the file storage.
+          example: "/torrplay"
+        http_server_port:
+          type: integer
+          description: TCP port for HTTP server.
+          minimum: 1
+          maximum: 65535
+          example: 8090
+        log_format:
+          type: string
+          description: Log format.
+          enum:
+            - "json"
+            - "text"
+          example: "text"
+        log_level:
+          type: string
+          x-go-type: slog.Level
+          x-go-type-import:
+            path: log/slog
+          description: Log level.
+          example: "INFO"
+        log_store_size:
+          type: integer
+          description: Number of log entries to store in memory.
+          minimum: 0
+          maximum: 1000
+          example: 100
+        max_memory:
+          type: integer
+          format: int64
+          description: Maximum memory allocation for piece storage in bytes.
+          minimum: 33554432
+          maximum: 2147483648
+          example: 67108864
+        readahead_percentage:
+          type: integer
+          description: Readahead percentage value (50-100).
+          minimum: 50
+          maximum: 100
+          example: 90
+        omdb_api_key:
+          type: string
+          description: >
+            OMDb API key for IMDb/Rotten Tomatoes/Metacritic ratings on cards.
+            Set from the UI; empty falls back to env PALINKACORE_OMDB_API_KEY
+            (no key at all → ratings just don't show). Redacted on read.
+          example: "abcd1234"
+        trakt_client_id:
+          type: string
+          description: >
+            Trakt application Client ID enriching home feed rows with
+            watched/collected signals. Set from the UI; empty falls back to env
+            PALINKACORE_TRAKT_CLIENT_ID (no id → TMDB-only feed). Redacted on read.
+          example: "f00b4r"
+        onboarding_done:
+          type: boolean
+          description: >
+            First-run wizard completed (or skipped). Stored server-side so the
+            wizard shows once per installation, not per device.
+          example: true
+        search_sources:
+          type: array
+          description: Configured torrent search sources (indexers).
+          items:
+            $ref: "#/components/schemas/SearchSource"
+
+    SearchSource:
+      type: object
+      description: A configured search source (indexer) the aggregator queries.
+      required:
+        - id
+        - type
+      properties:
+        id:
+          type: string
+          description: Unique identifier for this source.
+          example: "kinozal"
+        type:
+          type: string
+          description: Source backend type.
+          enum:
+            - cardigann
+            - jacred
+          example: "cardigann"
+        enabled:
+          type: boolean
+          description: Whether this source participates in searches.
+          default: true
+        url:
+          type: string
+          description: Base URL of the indexer (no trailing path).
+          example: "http://127.0.0.1:9696"
+        api_key:
+          type: string
+          description: API key for the indexer, if required (jacred/mytracker).
+        username:
+          type: string
+          description: Login for private trackers (Cardigann sources).
+        password:
+          type: string
+          description: Password for private trackers (Cardigann sources). Redacted on read.
+        cookie:
+          type: string
+          description: Raw session cookie for cookie-login trackers. Redacted on read.
+        categories:
+          type: array
+          description: Optional default category IDs added to every query for this source.
+          items:
+            type: string
+
+    SearchResponse:
+      type: object
+      description: Aggregated, normalized search results plus per-source diagnostics.
+      required:
+        - results
+        - sources
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchResult"
+        sources:
+          type: array
+          description: Per-source diagnostics for this search.
+          items:
+            $ref: "#/components/schemas/SearchSourceStatus"
+
+    SearchResult:
+      type: object
+      description: A single normalized torrent release.
+      required:
+        - title
+        - magnet
+      properties:
+        title:
+          type: string
+          example: "Sintel 2010 2160p UHD BluRay x265"
+        indexer:
+          type: string
+          description: Name of the indexer that produced this result.
+          example: "rutracker"
+        indexers:
+          type: array
+          description: >-
+            All indexers listing this exact release (same info hash) — kinozal
+            often mirrors rutracker torrents; dedupe keeps one copy but the
+            client needs every tracker membership (tracker tabs).
+          items:
+            type: string
+          example: ["kinozal", "rutracker"]
+        info_hash:
+          type: string
+          description: BitTorrent v1 info hash (hex), when known.
+          example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+        magnet:
+          type: string
+          description: Magnet URI or download URL for the release.
+          example: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10"
+        size_bytes:
+          type: integer
+          format: int64
+          description: Release size in bytes.
+          example: 5368709120
+        seeders:
+          type: integer
+          example: 42
+        leechers:
+          type: integer
+          example: 3
+        publish_date:
+          type: string
+          format: date-time
+          description: When the release was published, if known.
+        categories:
+          type: array
+          items:
+            type: string
+          example: ["movies", "uhd"]
+        video_bitrate_kbps:
+          type: integer
+          description: >-
+            Exact video-stream bitrate in kbps, parsed from the tracker's
+            MediaInfo detail page for top candidates. Absent when unknown.
+          example: 31900
+        tor_status:
+          type: integer
+          description: >-
+            RuTracker moderation status (2/10 = approved/checked; other
+            non-zero values = unchecked/dubious). Absent for sources without
+            a moderation concept (Kinozal) and when unknown.
+          example: 2
+
+    SearchSourceStatus:
+      type: object
+      description: Diagnostics for one source within an aggregated search.
+      required:
+        - id
+        - results_count
+        - elapsed_ms
+      properties:
+        id:
+          type: string
+          example: "kinozal"
+        results_count:
+          type: integer
+          example: 42
+        elapsed_ms:
+          type: integer
+          format: int64
+          example: 245
+        error:
+          type: string
+          description: Error message if this source failed; absent on success.
+
+    Torrent:
+      allOf:
+        - $ref: "#/components/schemas/TorrentAdd"
+        - $ref: "#/components/schemas/TorrentUpdate"
+        - type: object
+          required:
+            - hash
+            - magnet
+            - name
+            - files
+            - total_size
+            - piece_count
+          properties:
+            files:
+              type: array
+              description: List of files contained in the torrent.
+              items:
+                $ref: "#/components/schemas/TorrentFile"
+            hash:
+              type: string
+              x-go-type: metainfo.Hash
+              x-go-type-import:
+                path: github.com/anacrolix/torrent/metainfo
+              description: SHA-1 info hash of the torrent (40 hex characters).
+              pattern: "^[0-9a-fA-F]{40}$"
+              example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+            name:
+              type: string
+              description: Original name of the torrent from metadata.
+              example: "Sintel"
+            total_size:
+              type: integer
+              format: int64
+              description: Total size of all files in bytes.
+              example: 3711950848
+            piece_count:
+              type: integer
+              description: Total number of pieces in the torrent.
+              example: 1418
+            piece_size:
+              type: integer
+              format: int64
+              description: Standard piece size in bytes.
+              example: 262144
+            created_at:
+              type: string
+              format: date-time
+              description: When the torrent was added to the system.
+              example: "2024-01-15T10:30:00Z"
+            updated_at:
+              type: string
+              format: date-time
+              description: Last time the torrent was modified.
+              example: "2024-01-15T11:45:00Z"
+            paused:
+              type: boolean
+              description: Whether background downloading is paused for this torrent (file storage).
+              example: false
+            active_file_index:
+              type: integer
+              description: >-
+                Index of the file the viewer is currently watching — the head of
+                sequential download. The downloader keeps this file (then the next
+                undownloaded file after it) downloading and pauses the rest. Set on
+                each playback start; unset (nil) means "first undownloaded file".
+              example: 0
+
+    TorrentAdd:
+      type: object
+      description: Input for adding a new torrent.
+      properties:
+        category:
+          type: string
+          description: Category for organizing torrents.
+          example: "Movies"
+        hash:
+          type: string
+          x-go-type: metainfo.Hash
+          x-go-type-import:
+            path: github.com/anacrolix/torrent/metainfo
+          description: SHA-1 info hash of the torrent (40 hex characters).
+          pattern: "^[0-9a-fA-F]{40}$"
+          example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+        magnet:
+          type: string
+          description: Magnet URI.
+          pattern: '^magnet:\?xt=urn:btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})'
+          example: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel"
+        poster:
+          type: string
+          description: URL or data URI to poster image.
+          example: "https://example.com/poster.jpg"
+        storage:
+          allOf:
+            - $ref: "#/components/schemas/TorrentStorage"
+          description: Use memory or file storage.
+          default: "memory"
+        title:
+          type: string
+          description: Display title for the torrent.
+          minLength: 1
+          maxLength: 1024
+          example: "Sintel"
+
+    TorrentAddFile:
+      type: object
+      required:
+        - file
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Torrent file.
+          example: "(binary torrent file)"
+        category:
+          type: string
+          description: Category for organizing torrents.
+          example: "Movies"
+        title:
+          type: string
+          description: Display title for the torrent.
+          minLength: 1
+          maxLength: 1024
+          example: "Sintel"
+        poster:
+          type: string
+          description: URL or data URI to poster image.
+          example: "https://example.com/poster.jpg"
+
+    TorrentFileUpdate:
+      type: object
+      description: "Metadata for updating a file within a torrent."
+      required:
+        - path
+        - viewed
+      properties:
+        path:
+          type: string
+          description: The full path of the file within the torrent.
+        viewed:
+          type: boolean
+          description: Set to true to mark as viewed, false to mark as unviewed.
+
+    TorrentUpdate:
+      type: object
+      description: Updateable torrent metadata.
+      properties:
+        category:
+          type: string
+          description: Category for organizing torrents.
+          example: "Movies"
+        files:
+          type: array
+          description: List of files to update within the torrent.
+          items:
+            $ref: "#/components/schemas/TorrentFileUpdate"
+          readOnly: true
+        poster:
+          type: string
+          description: URL or data URI to poster image.
+          example: "https://example.com/new-poster.jpg"
+        storage:
+          $ref: "#/components/schemas/TorrentStorage"
+        title:
+          type: string
+          description: Display title for the torrent.
+          minLength: 1
+          maxLength: 1024
+          example: "Sintel"
+
+    TorrentFile:
+      type: object
+      description: File within a torrent.
+      required:
+        - length
+        - name
+        - path
+      properties:
+        length:
+          type: integer
+          format: int64
+          description: File size in bytes.
+          minimum: 0
+          example: 129241752
+        name:
+          type: string
+          description: Base name of the file.
+          example: "Sintel.mp4"
+        path:
+          type: string
+          description: Full path of the file within the torrent.
+          example: "Sintel/Sintel.mp4"
+        viewed_at:
+          type: string
+          format: date-time
+          description: When the file was last viewed.
+          example: "2024-01-15T11:45:00Z"
+          nullable: true
+        priority:
+          type: integer
+          description: Download priority (qBittorrent convention; 0 = do not download). Absent = normal.
+          example: 1
+
+    SystemInfo:
+      type: object
+      required:
+        - build_date
+        - commit
+        - uptime
+        - version
+      properties:
+        build_date:
+          type: string
+          description: Date when the build was created.
+          example: "2006-01-02"
+        commit:
+          type: string
+          description: Git commit hash.
+          example: "a1b2c3d"
+        uptime:
+          type: integer
+          format: int64
+          description: Application uptime in seconds.
+          example: 86400
+        version:
+          type: string
+          description: Application release version (semantic versioning).
+          example: "1.0.0"
+      example:
+        build_date: "2006-01-02"
+        commit: "a1b2c3d"
+        uptime: 86400
+        version: "1.0.0"
+
+    TSCacheRequest:
+      type: object
+      description: TorrServer cache statistics request.
+      required:
+        - hash
+      properties:
+        hash:
+          type: string
+          description: Torrent info hash.
+          pattern: "^[0-9a-fA-F]{40}$"
+          example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+
+    TSCacheResponse:
+      type: object
+      description: TorrServer cache statistics response.
+      required:
+        - Capacity
+        - Pieces
+        - PiecesCount
+        - PiecesLength
+        - Readers
+      properties:
+        Capacity:
+          type: integer
+          format: int64
+          description: Total cache capacity in bytes.
+          example: 1073741824
+        Pieces:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/TSPieceInfo"
+          description: Map of piece indices to piece information.
+        PiecesCount:
+          type: integer
+          description: Total number of pieces.
+          example: 100
+        PiecesLength:
+          type: integer
+          format: int64
+          description: Standard piece length in bytes.
+          example: 1048576
+        Readers:
+          type: array
+          items:
+            $ref: "#/components/schemas/TSReaderInfo"
+          description: Active read operations on the cache.
+
+    TSPieceInfo:
+      type: object
+      description: TorrServer piece information.
+      required:
+        - Id
+        - Length
+        - Completed
+      properties:
+        Id:
+          type: integer
+          description: Piece index.
+          minimum: 0
+          example: 0
+        Length:
+          type: integer
+          format: int64
+          description: Piece size in bytes.
+          minimum: 0
+          example: 1048576
+        Completed:
+          type: boolean
+          description: Whether the piece is complete.
+          example: true
+        Priority:
+          type: integer
+          description: Piece priority (higher is more important).
+          minimum: 0
+          default: 0
+          example: 1
+
+    TSReaderInfo:
+      type: object
+      description: TorrServer reader information.
+      required:
+        - reader
+        - start
+        - end
+      properties:
+        reader:
+          type: integer
+          description: Reader identifier.
+          example: 12345
+        start:
+          type: integer
+          description: Start position in bytes.
+          minimum: 0
+          example: 0
+        end:
+          type: integer
+          description: End position in bytes.
+          minimum: 0
+          example: 1048576
+
+    TSTorrentRequest:
+      type: object
+      description: TorrServer torrent management request.
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          description: Action to perform.
+          enum:
+            - "add"
+            - "drop"
+            - "get"
+            - "list"
+            - "rem"
+          example: "add"
+        hash:
+          oneOf:
+            - type: string
+              maxLength: 0
+              description: Empty value is allowed.
+            - type: string
+              pattern: "^[0-9a-fA-F]{40}$"
+              description: Torrent info hash.
+              example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+        category:
+          type: string
+          description: Category for the torrent.
+          example: "Movies"
+        data:
+          type: string
+          description: Base64-encoded torrent file data.
+          example: "ZDg6YW5ub3VuY2UzNTp1ZHA6Ly90cmFja2VyLm9wZW5iaXR0b3JyZW50LmNvbTo4MC8="
+        link:
+          type: string
+          description: Magnet link or URL.
+          example: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel"
+        poster:
+          type: string
+          description: Poster image URL or data URI.
+          example: "https://example.com/poster.jpg"
+        save_to_db:
+          type: boolean
+          description: Save torrent to database.
+          default: true
+        title:
+          type: string
+          description: Display title.
+          example: "Example Movie"
+
+    TSTorrentResponse:
+      allOf:
+        - $ref: "#/components/schemas/TorrentStats"
+        - type: object
+          description: TorrServer torrent management response.
+          required:
+            - download_speed
+            - hash
+            - loaded_size
+            - name
+            - preload_size
+            - preloaded_bytes
+            - stat
+            - stat_string
+            - timestamp
+            - title
+            - torrent_size
+            - upload_speed
+          properties:
+            bit_rate:
+              type: string
+            category:
+              type: string
+            data:
+              type: string
+            download_speed:
+              type: number
+              format: double
+              description: Download speed in bytes per second.
+              minimum: 0
+              example: 1024000.5
+            duration_seconds:
+              type: number
+            file_stats:
+              type: array
+              description: Statistics for each file in the torrent.
+              items:
+                $ref: "#/components/schemas/TSTorrentFileStat"
+            hash:
+              type: string
+              description: Torrent info hash.
+              example: "08ada5a7a6183aae1e09d831df6748d566095a10"
+            loaded_size:
+              type: integer
+              format: int64
+            name:
+              type: string
+              description: Torrent name.
+              example: "Sintel"
+            poster:
+              type: string
+              description: Poster image URL or data URI.
+              example: "https://example.com/poster.jpg"
+            preload_size:
+              type: integer
+              format: int64
+            preloaded_bytes:
+              type: integer
+              format: int64
+            stat:
+              type: integer
+            stat_string:
+              type: string
+            timestamp:
+              type: integer
+              format: int64
+            title:
+              type: string
+              description: Display title.
+              example: "Sintel"
+            torrent_size:
+              type: integer
+              format: int64
+            upload_speed:
+              type: number
+
+    TSTorrentFileStat:
+      allOf:
+        - $ref: "#/components/schemas/TorrentFile"
+        - type: object
+          required:
+            - id
+          properties:
+            id:
+              type: integer
+              description: File index.
+              minimum: 0
+              example: 0
+
+    TSSettings:
+      type: object
+      description: TorrServer settings.
+      properties:
+        CacheSize:
+          type: integer
+          format: int64
+          description: Maximum memory for cache in bytes.
+          minimum: 1048576
+          example: 1073741824
+
+    TSViewedRequest:
+      type: object
+      required:
+        - action
+        - hash
+        - file_index
+      description: TorrServer view tag request.
+      properties:
+        action:
+          type: string
+          description: Action to perform.
+          enum:
+            - "set"
+            - "rem"
+            - "list"
+        hash:
+          type: string
+        file_index:
+          type: integer
+
+    TSViewedResponse:
+      type: object
+      required:
+        - hash
+        - file_index
+      description: TorrServer view tag response.
+      properties:
+        hash:
+          type: string
+        file_index:
+          type: integer
+
+    OpaqueObject:
+      type: object
+      description: Свободный JSON-объект — сервер/клиент не фиксируют схему.
+      additionalProperties: true
+
+    VerifyResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok:
+          type: boolean
+        message:
+          type: string
+          description: Человекочитаемый итог («не задано» / «отвергнуто» / «недоступен»).
+
+    CardResponse:
+      type: object
+      required: [movie]
+      properties:
+        movie:
+          $ref: "#/components/schemas/OpaqueObject"
+        persons:
+          $ref: "#/components/schemas/OpaqueObject"
+        videos:
+          $ref: "#/components/schemas/OpaqueObject"
+        collection:
+          $ref: "#/components/schemas/OpaqueObject"
+
+    FSEntry:
+      type: object
+      required: [name, path]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+
+    FSListResponse:
+      type: object
+      required: [path, at_root, entries]
+      properties:
+        path:
+          type: string
+          description: Текущая папка ("" на экране корней).
+        parent:
+          type: string
+          nullable: true
+          description: Родитель для «назад» (null на корнях).
+        at_root:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/FSEntry"
+        writable:
+          type: boolean
+        free_bytes:
+          type: integer
+          format: int64
+        total_bytes:
+          type: integer
+          format: int64
+
+    LibraryFile:
+      type: object
+      required: [index, name, path, length, on_disk, complete]
+      properties:
+        index:
+          type: integer
+        name:
+          type: string
+        path:
+          type: string
+        length:
+          type: integer
+          format: int64
+        on_disk:
+          type: boolean
+          description: Есть данные на диске → можно играть /files напрямую.
+        complete:
+          type: boolean
+          description: Скачан целиком; частичный файл играть ТОЛЬКО потоком.
+        ext_audio:
+          type: boolean
+          description: Есть внешняя аудиодорожка → играть через /hls.
+        season:
+          type: integer
+        episode:
+          type: integer
+
+    LibraryLookupResponse:
+      type: object
+      required: [available, progress, complete]
+      properties:
+        available:
+          type: boolean
+        hash:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        progress:
+          type: number
+          format: double
+        complete:
+          type: boolean
+        file_index:
+          type: integer
+          description: Основной видеофайл (movie).
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibraryFile"
+        seasons:
+          type: array
+          items:
+            type: integer
+          description: Батч tv без season — какие сезоны скачаны.
+
+    QbitHashesForm:
+      type: object
+      properties:
+        hashes:
+          type: string
+          description: Infohash'и через `|` (пусто у /active = все).

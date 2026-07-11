@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+#
+# Kinozal — private Russian tracker, windows-1251 encoded (the engine decodes
+# it to UTF-8 automatically). Login is a direct POST to /takelogin.php; results
+# live in a table on /browse.php?s=<query>. The listing exposes neither a magnet
+# nor an info hash — only a /details.php?id=N link — so we resolve the real hash
+# per row via the lightweight /get_srv_details.php?id=N&action=2 page and build
+# a magnet from it (playable over DHT, no auth needed to download).
+#
+# Selectors verified against the live site (kinozal.tv) on 2026-05-30.
+
+id: kinozal
+name: Kinozal
+links:
+  - https://kinozal.tv
+
+caps:
+  categories:
+    "1002": Movies
+    "1001": Series
+
+login:
+  method: post
+  path: takelogin.php
+  inputs:
+    username: "{{ .Config.username }}"
+    password: "{{ .Config.password }}"
+    returnto: ""
+  # Успешный вход РЕДИРЕКТИТ на главную (движок следует за 302). Если в ответе
+  # takelogin.php всё ещё есть поле ввода пароля — значит вернулась форма входа,
+  # т.е. логин отклонён (неверный логин/пароль/бан и т.п.). Ловит ЛЮБУЮ причину
+  # отказа, а не только конкретный текст. До 2026-07-08 error-блока не было
+  # вовсе → движок считал провал логина успехом, и вся выдача Кинозала молча
+  # схлопывалась в 0 без ошибки (неверный пароль в настройках так и не всплывал).
+  error:
+    selector: 'input[name="password"]'
+  # Проверка живой сессии. Ссылка на ВЫХОД есть только у авторизованного
+  # пользователя. ВАЖНО: прежний селектор a.u1 матчил ссылки на ЧУЖИЕ профили
+  # (топ-аплоадеры/авторы новостей) на публичных страницах → давал ложный
+  # «сессия жива» даже без логина (баг 2026-07-08).
+  test:
+    path: "/"
+    selector: 'a[href*="logout"]'
+
+search:
+  path: browse.php
+  method: get
+  # Kinozal — windows-1251: без перекодировки кириллица в ?s= уходит как UTF-8,
+  # и поиск возвращает пустую страницу (0 раздач). До 2026-07-08 директивы не
+  # было — совпадало с общим «Кинозал ничего не находит».
+  encoding: windows-1251
+  inputs:
+    s: "{{ .Keywords }}"
+    # Category filter: 1001=Series, 1002=Movies. Animation/anime (.Anim) → NO
+    # category (empty): Kinozal's Cartoons category (1003) is NARROW — routing
+    # there REGRESSED recall (Симпсоны/Гриффины lost seasons, выдача dropped),
+    # tested 2026-06-03. The wide no-category search + Dice relevance (which
+    # filters cross-category noise anyway) gives better recall for animation.
+    c: '{{if .Anim}}{{else if eq .Type "tvsearch"}}1001{{else if eq .Type "search"}}1002{{end}}'
+  # Result rows carry class "bg" (the first also "first"); the header row uses
+  # td.z cells and has no td.nam, so title-less rows are dropped downstream.
+  rows: tr.bg
+  # 2 страницы browse (100 строк): сортировка по дате + 50-строчная страница
+  # вытесняли старые сезоны богатых шоу («Извне» S1 без кинозала).
+  pages: 2
+  page_input: page
+  page_start: 0
+  fields:
+    title:
+      selector: td.nam a
+    # Numeric torrent id from /details.php?id=N — feeds the hash resolver.
+    id:
+      selector: td.nam a
+      attribute: href
+      filters:
+        - name: regexp
+          args: ['id=(\d+)']
+    # Cell order: 1=icon 2=name 3=comments 4=size 5=seeders 6=leechers 7=date.
+    size:
+      selector: "td:nth-child(4)"
+    seeders:
+      selector: td.sl_s
+    leechers:
+      selector: td.sl_p
+    date:
+      selector: "td:nth-child(7)"
+
+  # Exact video bitrate (MediaInfo) lives on the full details page — fetched only
+  # for the top candidates per quality bucket to refine ★ selection. RuTracker has
+  # no equivalent page, so its definition omits this → no wasted bitrate requests.
+  bitrate_resolver:
+    path: "details.php?id={{ .Fields.id }}"
+
+  # Kinozal hides the hash; fetch it per row from the tiny details endpoint.
+  hash_resolver:
+    path: "get_srv_details.php?id={{ .Fields.id }}&action=2"
+    pattern: "([0-9A-Fa-f]{40})"
+    # ПОТОЛОК (hardMax) адаптивного отбора: движок резолвит не фикс. число, а
+    # только прошедших дешёвый гейт (живые, не cam/диск, релевантные), до этого
+    # потолка. 60 — запас для богатых многосезонных шоу; на треш-тайтлах резолвится
+    # сильно меньше (см. resolveMagnets / ADAPTIVE-RESOLVE-PLAN.md).
+    max_resolve: 60
+
+  # При «Скачать» тянем настоящий .torrent (с метаданными) через сессию → движок
+  # добавляет его с инфой мгновенно, без DHT-резолва. download.php?id=N живёт на
+  # ГЛАВНОМ хосте (kinozal.tv, тот же, где авторизована сессия) → cookie применяется.
+  download:
+    path: "download.php?id={{ .Fields.id }}"

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 PalinkaCore (tri3gubki@gmail.com)
+#
+# SPDX-License-Identifier: MIT
+
+version = 1
+SPDX-PackageName = "PalinkaCore"
+SPDX-PackageSupplier = "tri3gubki <tri3gubki@gmail.com>"
+SPDX-PackageDownloadLocation = "https://github.com/tri3gubki/palinkacore"
+
+# Generated code: oapi-codegen output carries no comment header (upstream
+# TorrPlay leaves it unheadered too). Derived from api/api.yaml by both authors.
+[[annotations]]
+path = "internal/api/api.gen.go"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 TorrPlay", "2026 PalinkaCore (tri3gubki@gmail.com)"]
+SPDX-License-Identifier = "MIT"
+
+# Internal docs (excluded from the public tree at release time).
+[[annotations]]
+path = ["CLAUDE.md", "PUBLIC-RELEASE.md", "docs/REFACTOR-2026-05.md"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 PalinkaCore (tri3gubki@gmail.com)"
+SPDX-License-Identifier = "MIT"
